@@ -20,9 +20,8 @@ and keeps it there until you loot the Real.
 - **Not at the carry cap.** If you already have the maximum, a chat line says so instead (a Real would be lost).
 - **New bosses are learned:** if a Real shows up in the loot of a boss that isn't on the list, Real Deal adds it.
 
-The alert says **"It's in this loot window"** when the Real is in the open loot, turns green ("REAL LOOTED! +2") when you
-pick it up, repeats the sound every 20 seconds (3 times) while the loot is still closed, and goes away when you loot the
-Real, when the boss's loot has none, when you leave the instance (with a chat line if you left Reals behind), or with
+The alert says **"It's in this loot window"** when the Real is in the open loot, repeats the sound every 20 seconds (3 times) while the loot is still closed, and goes away as soon as you loot the
+Real (just a chat line, no second banner), when the boss's loot has none, when you leave the instance (with a chat line if you left Reals behind), or with
 **Dismiss**. Drag it to move it.
 
 Entering one of the dungeons, a chat line says how many Reals are still yours there today.

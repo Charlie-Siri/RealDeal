@@ -1,7 +1,7 @@
 -- Alert: a big, pulsing banner at the top of the screen while a boss's Real is still on its corpse.
 -- Raid warning sound and a raid-warning line when it appears, the sound again every 20 s (3 times) while it's up
--- and the loot isn't open. "In this loot!" when the Real is in the open loot window. Goes away when you loot it
--- (a green "Looted!" for a few seconds), when the boss's loot turns out to have none for you, when you leave the
+-- and the loot isn't open. "In this loot!" when the Real is in the open loot window. Goes away as soon as you loot
+-- it (just a chat line, no second banner), when the boss's loot turns out to have none for you, when you leave the
 -- instance, or with Dismiss. Drag it to move it (/reals reset puts it back).
 local _, ns = ...
 local log = ns.Logger("Alert")
@@ -10,7 +10,6 @@ local COIN_ICON = 133784    -- Interface\Icons\INV_Misc_Coin_01, until the clien
 local NAG_EVERY, NAG_TIMES = 20, 3
 local frame
 local nagAt, nags = 0, 0
-local lootedUntil = 0
 
 local function Sound()
     if not ns.db.settings.sound then return end
@@ -100,14 +99,6 @@ local function Build()
 
     frame:SetScript("OnUpdate", function(self)
         local t = GetTime()
-        if lootedUntil > 0 then
-            if t >= lootedUntil then
-                lootedUntil = 0
-                ns.Fire("PENDING", ns.PendingList())
-            end
-            self.glow:SetAlpha(0.3)
-            return
-        end
         self.glow:SetAlpha(0.25 + 0.35 * (0.5 + 0.5 * math.sin(t * 6)))
         if nags < NAG_TIMES and t >= nagAt then
             local inLoot = false
@@ -131,7 +122,6 @@ end
 
 local function Render(list)
     if not frame then Build() end
-    if lootedUntil > 0 then return end
     if #list == 0 then
         if frame:IsShown() then log.info("Alert hidden: nothing left to loot") end
         frame:Hide()
@@ -160,7 +150,6 @@ ns.Listen("PENDING", Render)
 
 ns.Listen("BOSS_DOWN", function(p)
     if not frame then Build() end
-    lootedUntil = 0
     nags, nagAt = 1, GetTime() + NAG_EVERY
     Render(ns.PendingList())
     Sound()
@@ -172,19 +161,12 @@ ns.Listen("BOSS_DOWN", function(p)
     log.info("Alert shown: %s", p.boss.name)
 end)
 
+-- Looted: a chat line only. The alert closes (PENDING already re-rendered it without this boss) or keeps
+-- showing the bosses still to loot.
 ns.Listen("LOOTED", function(boss, qty)
-    if not frame then Build() end
     local have, cap = ns.Currency()
     log.info("Looted %d Real(s) from %s: now %d/%s", qty or 0, boss and boss.name or "?", have, tostring(cap))
     ns.Print("Looted %d Real%s from %s. You have %d%s.", qty or 1, (qty or 1) == 1 and "" or "s", boss and boss.name or "the boss",
         have, cap and ("/" .. cap) or "")
-    Icon()
-    frame.title:SetText(("REAL LOOTED! +%d"):format(qty or 1))
-    frame.title:SetTextColor(0.25, 1, 0.25)
-    frame.bosses:SetText(boss and boss.name or "")
-    local left = #ns.PendingList()
-    frame.hint:SetText(left > 0 and ("|cffffd100Still %d more boss%s to loot.|r"):format(left, left == 1 and "" or "es")
-        or ("You have %d%s Reals."):format(have, cap and ("/" .. cap) or ""))
-    frame:Show()
-    lootedUntil = GetTime() + 3
+    Render(ns.PendingList())
 end)

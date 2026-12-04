@@ -1,7 +1,13 @@
 -- Tracker: a listed boss dies -> alert (unless you already looted its Real today, or you're at the cap);
 -- its loot opens -> is the Real in it?; the Real is picked up -> claimed until the daily reset.
 --
--- Boss deaths come from the combat log (UNIT_DIED with the boss's NPC ID in its GUID). The Real is a currency
+-- Boss deaths: WoW Forever doesn't give addons the combat log (StrayPing found COMBAT_LOG_EVENT_UNFILTERED
+-- missing in game, and 0.1.0 never saw a single UNIT_DIED), so the death is read from the units you can see:
+-- your target, focus, mouseover, boss frames, nameplates and your group's targets. A unit whose GUID carries a
+-- listed boss's NPC ID and that is dead = that boss died. Checked on UNIT_HEALTH / UNIT_FLAGS, target and
+-- mouseover changes, a nameplate going away, combat ending, ENCOUNTER_END (matched by boss name), and every
+-- half second inside a dungeon with Reals. In combat the client may hide unit values ("secret values"): those
+-- are skipped and read again as soon as combat ends. The combat log is still used if it ever arrives. The Real is a currency
 -- slot in the boss's loot (GetLootSlotType = currency, currency ID 3469); GetLootSourceInfo says which corpse
 -- it came from. A pickup is LOOT_SLOT_CLEARED on that slot, or CURRENCY_DISPLAY_UPDATE for 3469 (auto loot).
 -- A boss's loot without a Real in it means you already got it today (or can't get it): no more alerts for it.
@@ -38,10 +44,15 @@ end
 ---------------------------------------------------------------------------
 -- Boss deaths
 ---------------------------------------------------------------------------
-local function OnBossDied(boss, guid, name)
+local deadSeen = {}       -- [guid] = true: corpses already handled, so a corpse alerts once (even after Dismiss)
+local clogSeen = false    -- has the combat log ever reached us this session?
+
+local function OnBossDied(boss, guid, name, how)
+    deadSeen[guid] = true
     local claimed = ns.Claimed(boss.key)
     if claimed then
-        log.info("%s died: already %s today, no alert", boss.name, claimed.how == "none" and "seen without a Real" or "looted")
+        log.info("%s died (seen via %s): already %s today, no alert", boss.name, how,
+            claimed.how == "none" and "seen without a Real" or "looted")
         return
     end
     local atCap, have, cap = ns.AtCap()
@@ -55,24 +66,120 @@ local function OnBossDied(boss, guid, name)
         return
     end
     local p = pending[boss.key]
+    if p and p.guids[guid] then return end
+    local fresh = not p
     if not p then
         p = { boss = boss, guids = {}, at = time() }
         pending[boss.key] = p
     end
     p.guids[guid] = true
-    log.info("%s died (%s, NPC %s): %d Real(s) to loot", boss.name, tostring(name), tostring(ns.NpcID(guid)), boss.reals)
+    log.info("%s died (seen via %s, %s, NPC %s): %d Real(s) to loot", boss.name, how, tostring(name),
+        tostring(ns.NpcID(guid)), boss.reals)
     Changed()
-    ns.Fire("BOSS_DOWN", p)
+    if fresh then ns.Fire("BOSS_DOWN", p) end
 end
 
+-- Values the client hides from addons in combat ("secret values") count as unknown.
+local function Plain(v)
+    if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+    return v
+end
+local function Read(fn, ...)
+    if type(fn) ~= "function" then return nil end
+    local ok, v = pcall(fn, ...)
+    if ok then return Plain(v) end
+end
+
+-- Is this unit a dead listed boss we haven't handled yet?
+local function CheckUnit(unit, how)
+    local guid = Read(UnitGUID, unit)
+    if type(guid) ~= "string" or deadSeen[guid] then return end
+    local npcID = ns.NpcID(guid)
+    local boss = npcID and ns.ByNpc[npcID]
+    if not boss then return end
+    if Read(UnitIsDead, unit) ~= true then return end
+    OnBossDied(boss, guid, Read(UnitName, unit), how or unit)
+end
+ns.CheckUnit = CheckUnit
+
+local SWEEP = { "target", "focus", "mouseover", "boss1", "boss2", "boss3", "boss4", "boss5",
+    "party1target", "party2target", "party3target", "party4target" }
+local function Sweep(how)
+    for _, unit in ipairs(SWEEP) do CheckUnit(unit, how) end
+    if IsInRaid and IsInRaid() then
+        for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do CheckUnit("raid" .. i .. "target", how) end
+    end
+    if C_NamePlate and C_NamePlate.GetNamePlates then
+        for i = 1, 40 do CheckUnit("nameplate" .. i, how) end
+    end
+end
+ns.SweepUnits = Sweep
+
+local WATCHED = { target = true, focus = true, mouseover = true }
+for i = 1, 5 do WATCHED["boss" .. i] = true end
+for i = 1, 4 do WATCHED["party" .. i .. "target"] = true end
+local function Watched(unit)
+    return type(unit) == "string" and (WATCHED[unit] or unit:find("^nameplate%d") or unit:find("^raid%d+target$"))
+end
+
+ns.On("UNIT_HEALTH", function(_, unit) if Watched(unit) then CheckUnit(unit) end end)
+ns.On("UNIT_FLAGS", function(_, unit) if Watched(unit) then CheckUnit(unit) end end)
+ns.On("UNIT_TARGET", function(_, unit)
+    if type(unit) == "string" and unit:find("^party%d$") then CheckUnit(unit .. "target", unit .. "'s target") end
+end)
+ns.On("PLAYER_TARGET_CHANGED", function() CheckUnit("target") end)
+ns.On("UPDATE_MOUSEOVER_UNIT", function() CheckUnit("mouseover") end)
+ns.On("NAME_PLATE_UNIT_REMOVED", function(_, unit) CheckUnit(unit, "nameplate") end)
+ns.On("INSTANCE_ENCOUNTER_ENGAGE_UNIT", function() Sweep("boss frames") end)
+-- Secret values are readable again once combat ends; the boss dying usually ends it.
+ns.On("PLAYER_REGEN_ENABLED", function()
+    Sweep("combat end")
+    ns.After(1, "RegenSweep", function() Sweep("combat end") end)
+end)
+
+-- ENCOUNTER_END(encounterID, name, difficulty, groupSize, success): bosses by name, when the client sends it.
+local function Norm(name) return (tostring(name or ""):lower():gsub("[^%a]", "")) end
+local ByName = {}
+for _, boss in pairs(ns.ByKey) do ByName[Norm(boss.name)] = boss end
+ns.On("ENCOUNTER_END", function(_, encounterID, encounterName, _, _, success)
+    encounterID, encounterName, success = Plain(encounterID), Plain(encounterName), Plain(success)
+    local boss = ByName[Norm(encounterName)]
+    log.info("ENCOUNTER_END %s %q success=%s: %s", tostring(encounterID), tostring(encounterName), tostring(success),
+        boss and ("boss " .. boss.key) or "not a Real boss")
+    if not boss or (success ~= 1 and success ~= true) then return end
+    local guid = "Encounter-" .. tostring(encounterID)
+    if deadSeen[guid] then return end
+    OnBossDied(boss, guid, encounterName, "encounter end")
+end)
+
+-- Inside a dungeon with Reals: look twice a second, in case no event says the boss died.
+local ticker
+local function SetTicker(on)
+    if on and not ticker and C_Timer and C_Timer.NewTicker then
+        ticker = C_Timer.NewTicker(0.5, function() ns.SafeCall("Sweep", Sweep, "sweep") end)
+        log.debug("Unit sweep on")
+    elseif not on and ticker then
+        ticker:Cancel()
+        ticker = nil
+        log.debug("Unit sweep off")
+    end
+end
+
+-- The combat log, if this client ever delivers it to addons.
 ns.On("COMBAT_LOG_EVENT_UNFILTERED", function()
+    if not CombatLogGetCurrentEventInfo then return end
     local _, sub, _, _, _, _, _, destGUID, destName = CombatLogGetCurrentEventInfo()
+    sub, destGUID = Plain(sub), Plain(destGUID)
+    if not clogSeen and sub then
+        clogSeen = true
+        log.info("The combat log reaches addons on this client")
+    end
     if sub ~= "UNIT_DIED" and sub ~= "PARTY_KILL" then return end
     local npcID = ns.NpcID(destGUID)
     if not npcID then return end
-    deadNames[destGUID] = destName
+    deadNames[destGUID] = Plain(destName)
     local boss = ns.ByNpc[npcID]
-    if boss and not (pending[boss.key] and pending[boss.key].guids[destGUID]) then OnBossDied(boss, destGUID, destName) end
+    if boss and not deadSeen[destGUID] then OnBossDied(boss, destGUID, Plain(destName), "combat log") end
 end)
 
 ---------------------------------------------------------------------------
@@ -114,14 +221,13 @@ local function ScanLoot()
     end
     -- Pending bosses whose corpse is in this loot: Real here, or not?
     for key, p in pairs(pending) do
-        local inThis = false
+        local inThis, found = false, false
         for g in pairs(p.guids) do if lootGuids[g] then inThis = true end end
-        if inThis then
-            local found = false
-            for _, r in pairs(realSlots) do if r.key == key then found = true end end
-            if found then
-                p.inLoot = true
-            elseif #p.boss.npcs == 1 or p.boss.learned then
+        for _, r in pairs(realSlots) do if r.key == key then found = true end end
+        if found then
+            p.inLoot = true
+        elseif inThis then
+            if #p.boss.npcs == 1 or p.boss.learned then
                 -- One-NPC boss, its loot, no Real: you got it earlier today (or can't get it). Stop nagging.
                 log.info("%s's loot has no Real: already claimed today or not eligible", p.boss.name)
                 ns.Print("No Real in %s's loot for you: already looted today (or not for you). It won't alert again until the daily reset.",
@@ -192,8 +298,10 @@ local function OnZone()
     end
     lastInstance = instance
     capWarned = false
-    if not inInstance then return end
-    local here, name = ns.HereDungeons()
+    for g in pairs(deadSeen) do if g:find("^Encounter%-") then deadSeen[g] = nil end end   -- a new run
+    local here, name = {}, nil
+    if inInstance then here, name = ns.HereDungeons() end
+    SetTicker(#here > 0)
     if #here == 0 then return end
     local bosses, reals, total = ns.Remaining(here)
     log.info("Entered %s: %d of %d Real bosses left today (%d Reals)", tostring(name), bosses, total, reals)

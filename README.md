@@ -42,7 +42,15 @@ Entering one of the dungeons, a chat line says how many Reals are still yours th
 
 ## How it works
 
-- A boss's death is read from the combat log (`UNIT_DIED`, with the boss's NPC ID in its GUID).
+- A boss's death is read from the units the client lets addons see, because WoW Forever doesn't give addons the
+  combat log (0.1.0 relied on it, so the alert only came up once the loot window showed the Real). A dead unit whose
+  GUID carries a listed boss's NPC ID means that boss died. Units: your target, focus, mouseover, boss frames,
+  nameplates (checked as they go away), your party's or raid's targets. Checked on `UNIT_HEALTH`, `UNIT_FLAGS`,
+  target and mouseover changes, `NAME_PLATE_UNIT_REMOVED`, `PLAYER_REGEN_ENABLED`, and twice a second inside a dungeon
+  with Reals. `ENCOUNTER_END` (success) also counts, matched by boss name, for a boss that dies out of sight.
+- In combat the client may hide unit values from addons ("secret values"). Those are skipped and read again when
+  combat ends, which killing the boss usually does: worst case the alert comes a second after the fight.
+- If the combat log ever does reach addons, its `UNIT_DIED` is used too (`/reals log` says so once per session).
 - The Real is a currency slot (currency 3469) in the boss's loot; `GetLootSourceInfo` says which corpse it's from.
 - A pickup is `LOOT_SLOT_CLEARED` on that slot, or `CURRENCY_DISPLAY_UPDATE` for 3469 (auto loot).
 - Looted bosses are saved per character with the time of the next daily reset
@@ -61,8 +69,9 @@ Entering one of the dungeons, a chat line says how many Reals are still yours th
 
 ## Tests
 
-`addon-sandbox`: `npm run check -- --usecase RealDeal/loot-the-real` (boss dies, alert, Real in the loot, looted,
-a boss already looted today stays quiet, `/reals`, `/reals test`).
+`addon-sandbox`: `npm run check -- --usecase RealDeal/loot-the-real` , with the combat log off as in game: the
+targeted boss dies and the alert shows at once, Real in the loot, looted; a boss dies via its nameplate, already looted
+today, stays quiet; a boss that dies out of sight via `ENCOUNTER_END`; `/reals`; Dismiss).
 
 ## License
 

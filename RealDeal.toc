@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Real Deal
 ## Notes: A big alert when a boss's Tarnished Undermine Real is still on its corpse, only if you haven't looted that boss's Real today. /reals
-## Version: 0.1.0
+## Version: 0.2.0
 ## SavedVariables: RealDealDB, RealDealLog
 ## SavedVariablesPerCharacter: RealDealCharDB
 ## IconTexture: 133784

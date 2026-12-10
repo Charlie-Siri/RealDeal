@@ -34,7 +34,7 @@ end
 ---------------------------------------------------------------------------
 local eventFrame = CreateFrame("Frame")
 local handlers = {}
-local QUIET = { COMBAT_LOG_EVENT_UNFILTERED = true, CURRENCY_DISPLAY_UPDATE = true, ZONE_CHANGED_NEW_AREA = true }
+local QUIET = { CURRENCY_DISPLAY_UPDATE = true, ZONE_CHANGED_NEW_AREA = true }
 
 function ns.On(event, fn)
     if not handlers[event] then

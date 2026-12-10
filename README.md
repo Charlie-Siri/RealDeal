@@ -49,7 +49,10 @@ Entering one of the dungeons, a chat line says how many Reals are still yours th
   with Reals. `ENCOUNTER_END` (success) also counts, matched by boss name, for a boss that dies out of sight.
 - In combat the client may hide unit values from addons ("secret values"). Those are skipped and read again when
   combat ends, which killing the boss usually does: worst case the alert comes a second after the fight.
-- If the combat log ever does reach addons, its `UNIT_DIED` is used too (`/reals log` says so once per session).
+- The combat log isn't asked for at all. On WoW Forever an addon that registers `COMBAT_LOG_EVENT_UNFILTERED` is
+  blocked, and every login showed "RealDeal has been blocked from an action only available to the Blizzard UI"
+  (0.2.1). It never delivered an event anyway, so 0.2.2 dropped it and nothing else changed. A boss learned from its
+  loot takes its name from the dead unit you saw.
 - The Real is a currency slot (currency 3469) in the boss's loot; `GetLootSourceInfo` says which corpse it's from.
 - A pickup is `LOOT_SLOT_CLEARED` on that slot, or `CURRENCY_DISPLAY_UPDATE` for 3469 (auto loot).
 - Looted bosses are saved per character with the time of the next daily reset
@@ -70,7 +73,8 @@ Entering one of the dungeons, a chat line says how many Reals are still yours th
 
 `addon-sandbox`: `npm run check -- --usecase RealDeal/loot-the-real` , with the combat log off as in game: the
 targeted boss dies and the alert shows at once, Real in the loot, looted; a boss dies via its nameplate, already looted
-today, stays quiet; a boss that dies out of sight via `ENCOUNTER_END`; `/reals`; Dismiss).
+today, stays quiet; a boss that dies out of sight via `ENCOUNTER_END`; `/reals`; Dismiss; and no action blocked, as the
+sandbox blocks registering the combat log like the game does).
 
 ## License
 

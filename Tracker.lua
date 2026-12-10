@@ -7,7 +7,8 @@
 -- listed boss's NPC ID and that is dead = that boss died. Checked on UNIT_HEALTH / UNIT_FLAGS, target and
 -- mouseover changes, a nameplate going away, combat ending, ENCOUNTER_END (matched by boss name), and every
 -- half second inside a dungeon with Reals. In combat the client may hide unit values ("secret values"): those
--- are skipped and read again as soon as combat ends. The combat log is still used if it ever arrives. The Real is a currency
+-- are skipped and read again as soon as combat ends. The combat log isn't registered at all: WoW Forever blocks
+-- addons from it (the "only available to the Blizzard UI" popup). The Real is a currency
 -- slot in the boss's loot (GetLootSlotType = currency, currency ID 3469); GetLootSourceInfo says which corpse
 -- it came from. A pickup is LOOT_SLOT_CLEARED on that slot, or CURRENCY_DISPLAY_UPDATE for 3469 (auto loot).
 -- A boss's loot without a Real in it means you already got it today (or can't get it): no more alerts for it.
@@ -45,7 +46,6 @@ end
 -- Boss deaths
 ---------------------------------------------------------------------------
 local deadSeen = {}       -- [guid] = true: corpses already handled, so a corpse alerts once (even after Dismiss)
-local clogSeen = false    -- has the combat log ever reached us this session?
 
 local function OnBossDied(boss, guid, name, how)
     deadSeen[guid] = true
@@ -90,13 +90,18 @@ local function Read(fn, ...)
     if ok then return Plain(v) end
 end
 
--- Is this unit a dead listed boss we haven't handled yet?
+-- Is this unit a dead listed boss we haven't handled yet? (Any dead creature's name is kept, to name a boss
+-- learned from a Real in its loot.)
 local function CheckUnit(unit, how)
     local guid = Read(UnitGUID, unit)
     if type(guid) ~= "string" or deadSeen[guid] then return end
     local npcID = ns.NpcID(guid)
-    local boss = npcID and ns.ByNpc[npcID]
-    if not boss then return end
+    if not npcID then return end
+    local boss = ns.ByNpc[npcID]
+    if not boss then
+        if not deadNames[guid] and Read(UnitIsDead, unit) == true then deadNames[guid] = Read(UnitName, unit) end
+        return
+    end
     if Read(UnitIsDead, unit) ~= true then return end
     OnBossDied(boss, guid, Read(UnitName, unit), how or unit)
 end
@@ -165,22 +170,9 @@ local function SetTicker(on)
     end
 end
 
--- The combat log, if this client ever delivers it to addons.
-ns.On("COMBAT_LOG_EVENT_UNFILTERED", function()
-    if not CombatLogGetCurrentEventInfo then return end
-    local _, sub, _, _, _, _, _, destGUID, destName = CombatLogGetCurrentEventInfo()
-    sub, destGUID = Plain(sub), Plain(destGUID)
-    if not clogSeen and sub then
-        clogSeen = true
-        log.info("The combat log reaches addons on this client")
-    end
-    if sub ~= "UNIT_DIED" and sub ~= "PARTY_KILL" then return end
-    local npcID = ns.NpcID(destGUID)
-    if not npcID then return end
-    deadNames[destGUID] = Plain(destName)
-    local boss = ns.ByNpc[npcID]
-    if boss and not deadSeen[destGUID] then OnBossDied(boss, destGUID, Plain(destName), "combat log") end
-end)
+-- No combat log: on WoW Forever, an addon registering COMBAT_LOG_EVENT_UNFILTERED is blocked ("RealDeal has been
+-- blocked from an action only available to the Blizzard UI" at every login, 0.2.1), and it never delivered a
+-- single event anyway. Deaths come from the units above.
 
 ---------------------------------------------------------------------------
 -- Loot

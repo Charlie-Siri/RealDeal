@@ -1,8 +1,9 @@
 -- Alert: a big, pulsing banner at the top of the screen while a boss's Real is still on its corpse.
--- Raid warning sound and a raid-warning line when it appears, the sound again every 20 s (3 times) while it's up
--- and the loot isn't open. "In this loot!" when the Real is in the open loot window. Goes away as soon as you loot
--- it (just a chat line, no second banner), when the boss's loot turns out to have none for you, when you leave the
--- instance, or with Dismiss. Drag it to move it (/reals reset puts it back).
+-- Raid warning sound when it appears and again every 20 s (3 times) while it's up and the loot isn't open. "In this
+-- loot!" when the Real is in the open loot window. Goes away as soon as you loot it (just a chat line, no second
+-- banner), when the boss's loot turns out to have none for you, when you leave the instance, or with Dismiss. Drag it
+-- to move it (/reals reset puts it back).
+-- No text through RaidWarningFrame: that taints it, and Blizzard's boss messages then error on secret values.
 local _, ns = ...
 local log = ns.Logger("Alert")
 
@@ -153,10 +154,6 @@ ns.Listen("BOSS_DOWN", function(p)
     nags, nagAt = 1, GetTime() + NAG_EVERY
     Render(ns.PendingList())
     Sound()
-    local msg = ("Loot your Real: %s!"):format(p.boss.name)
-    if RaidNotice_AddMessage and RaidWarningFrame then
-        RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = 1, g = 0.82, b = 0 })
-    end
     if FlashClientIcon then FlashClientIcon() end
     log.info("Alert shown: %s", p.boss.name)
 end)
